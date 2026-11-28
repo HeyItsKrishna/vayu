@@ -1,7 +1,21 @@
+/**
+ * Vayu — rule engine (v2.3).
+ *
+ * Pure logic, no DOM and no network: Indian CPCB AQI bands, CPCB sub-index
+ * conversion for live Open-Meteo readings, nearest-city lookup, day-plan
+ * generation, impact statistics and the symptoms / precautions content.
+ * Tested by tests/rule-engine.test.js — run with `npm test`.
+ */
 (function (global) {
   "use strict";
 
-  var GOOGLE_COLORS = {
+  /** The Indian CPCB scale caps at 500; anything above is Beyond Index. */
+  const AQI_MAX = 500;
+
+  /** Mean Earth radius, used by the haversine distance in findNearestCity. */
+  const EARTH_RADIUS_KM = 6371;
+
+  const GOOGLE_COLORS = {
     blue: "#4285F4",
     red: "#EA4335",
     yellow: "#FBBC05",
@@ -9,7 +23,7 @@
   };
 
   /* 6 Indian quick-pick cities (Hyderabad is default) — lat/lon added for V2 live AQI */
-  var QUICK_CITIES = [
+  const QUICK_CITIES = [
     { name: "Hyderabad", region: "Telangana, India", preset: 118, note: "typical late-November day", lat: 17.385, lon: 78.4867 },
     { name: "Delhi", region: "NCR, India", preset: 287, note: "typical late-November day", lat: 28.6139, lon: 77.209 },
     { name: "Mumbai", region: "Maharashtra, India", preset: 142, note: "typical late-November day", lat: 19.076, lon: 72.8777 },
@@ -20,7 +34,7 @@
 
   /* Built-in database of 42 cities (6 quick-picks + 36 Indian & world cities),
      all evaluated on the Indian CPCB AQI scale. */
-  var CITY_DB = QUICK_CITIES.concat([
+  const CITY_DB = QUICK_CITIES.concat([
     { name: "Pune", region: "Maharashtra, India", preset: 132, lat: 18.5204, lon: 73.8567 },
     { name: "Ahmedabad", region: "Gujarat, India", preset: 168, lat: 23.0225, lon: 72.5714 },
     { name: "Jaipur", region: "Rajasthan, India", preset: 156, lat: 26.9124, lon: 75.7873 },
@@ -66,7 +80,7 @@
 
   /* Indian CPCB AQI scale (0-500 in 6 bands; >500 clamps to Hazardous 401-500).
      Colours strictly step Green (#34A853) -> Yellow (#FBBC05) -> Red (#EA4335). */
-  var BANDS = [
+  const BANDS = [
     {
       min: 0,
       max: 50,
@@ -147,20 +161,33 @@
     }
   ];
 
-  /* Helper to mix an exact Google hex with a solid base hex (#FFFFFF or #202124)
-     so all surface tints are 100% opaque solid colors (zero translucency / glass). */
+  /* How strongly each band tints the app: soft / tint1 / tint2 mix ratios
+     against the page base colour, indexed by band (0 Good … 5 Hazardous). */
+  const THEME_RATIOS = [
+    { soft: 0.18, tint1: 0.12, tint2: 0.05 }, // 0: Good (Green)
+    { soft: 0.24, tint1: 0.16, tint2: 0.07 }, // 1: Moderate (Yellow)
+    { soft: 0.36, tint1: 0.24, tint2: 0.11 }, // 2: Sensitive Groups (Yellow)
+    { soft: 0.18, tint1: 0.11, tint2: 0.05 }, // 3: Unhealthy (Red)
+    { soft: 0.26, tint1: 0.17, tint2: 0.08 }, // 4: Very Unhealthy (Red)
+    { soft: 0.36, tint1: 0.24, tint2: 0.11 }  // 5: Hazardous (Red)
+  ];
+
+  /**
+   * Mix an exact Google hex with a solid base hex (#FFFFFF or #202124) so all
+   * surface tints are 100% opaque solid colors (zero translucency / glass).
+   */
   function mixHex(baseHex, accentHex, ratio) {
     function parse(h) {
-      var clean = h.replace("#", "");
+      const clean = h.replace("#", "");
       return [
         parseInt(clean.slice(0, 2), 16),
         parseInt(clean.slice(2, 4), 16),
         parseInt(clean.slice(4, 6), 16)
       ];
     }
-    var b = parse(baseHex);
-    var a = parse(accentHex);
-    var out = b.map(function (bv, i) {
+    const b = parse(baseHex);
+    const a = parse(accentHex);
+    const out = b.map(function (bv, i) {
       return Math.round(bv * (1 - ratio) + a[i] * ratio)
         .toString(16)
         .padStart(2, "0");
@@ -169,17 +196,10 @@
   }
 
   function buildSolidTheme(bandIdx, isDark) {
-    var color = BANDS[bandIdx].color;
-    var ratios = [
-      { soft: 0.18, tint1: 0.12, tint2: 0.05 }, // 0: Good (Green)
-      { soft: 0.24, tint1: 0.16, tint2: 0.07 }, // 1: Moderate (Yellow)
-      { soft: 0.36, tint1: 0.24, tint2: 0.11 }, // 2: Sensitive Groups (Yellow)
-      { soft: 0.18, tint1: 0.11, tint2: 0.05 }, // 3: Unhealthy (Red)
-      { soft: 0.26, tint1: 0.17, tint2: 0.08 }, // 4: Very Unhealthy (Red)
-      { soft: 0.36, tint1: 0.24, tint2: 0.11 }  // 5: Hazardous (Red)
-    ][bandIdx];
-    var base = isDark ? "#202124" : "#FFFFFF";
-    var onBand = color === "#EA4335" ? "#FFFFFF" : "#202124";
+    const color = BANDS[bandIdx].color;
+    const ratios = THEME_RATIOS[bandIdx];
+    const base = isDark ? "#202124" : "#FFFFFF";
+    const onBand = color === "#EA4335" ? "#FFFFFF" : "#202124";
     return {
       band: color,
       strong: color,
@@ -191,14 +211,14 @@
     };
   }
 
-  var THEMES = BANDS.map(function (_b, idx) {
+  const THEMES = BANDS.map(function (_b, idx) {
     return {
       light: buildSolidTheme(idx, false),
       dark: buildSolidTheme(idx, true)
     };
   });
 
-  var MEMBER_LABELS = {
+  const MEMBER_LABELS = {
     children: "children under 12",
     elderly: "elderly (60+)",
     asthma: "asthma / respiratory condition",
@@ -207,7 +227,7 @@
     other: "other smoke / allergy sensitivities"
   };
 
-  var COMMUTE_LABELS = {
+  const COMMUTE_LABELS = {
     car: "car (petrol/diesel)",
     bike: "bike / scooter",
     auto: "auto-rickshaw / cab",
@@ -216,14 +236,14 @@
     wfh: "working from home"
   };
 
-  var FUEL_LABELS = {
+  const FUEL_LABELS = {
     lpg: "LPG",
     induction: "induction / electric",
     biomass: "wood / biomass chulha",
     kerosene: "kerosene stove"
   };
 
-  var HOME_LABELS = {
+  const HOME_LABELS = {
     apartment: "apartment",
     independent: "independent house",
     studio: "studio / 1 RK",
@@ -231,8 +251,8 @@
   };
 
   /* CO2 per passenger-km (kg), planning estimates */
-  var CO2 = { car: 0.19, bike: 0.09, auto: 0.11, metro: 0.02, walk: 0, wfh: 0 };
-  var TRIP_KM = 12;
+  const CO2 = { car: 0.19, bike: 0.09, auto: 0.11, metro: 0.02, walk: 0, wfh: 0 };
+  const TRIP_KM = 12;
 
   function createDefaultState() {
     return {
@@ -253,33 +273,38 @@
     };
   }
 
-  /* The Indian CPCB scale caps at 500: anything above 500 is Beyond Index,
-     clamped to the Hazardous band (401-500, index 5) for all plan logic. */
+  /**
+   * Band index (0–5) for an AQI. The Indian CPCB scale caps at 500: anything
+   * above 500 is Beyond Index, clamped to the Hazardous band (401–500) for
+   * all plan logic. Invalid input is treated as 0.
+   */
   function bandFor(aqi) {
-    var clamped = Math.max(0, Math.min(Number(aqi) || 0, 500));
-    for (var i = 0; i < BANDS.length; i++) {
+    const clamped = Math.max(0, Math.min(Number(aqi) || 0, AQI_MAX));
+    for (let i = 0; i < BANDS.length; i++) {
       if (clamped <= BANDS[i].max) return i;
     }
     return 5;
   }
 
+  /** True when the AQI is above the 500 CPCB scale cap. */
   function isBeyond(aqi) {
-    return Number(aqi) > 500;
+    return Number(aqi) > AQI_MAX;
   }
 
+  /** Display value: the number itself, or "500+" above the scale cap. */
   function displayAqi(aqi) {
     return isBeyond(aqi) ? "500+" : String(aqi);
   }
 
   function bandLabel(aqi) {
     if (isBeyond(aqi)) return "500+ — Beyond Index (Hazardous 401–500 guidance applies)";
-    var b = BANDS[bandFor(aqi)];
+    const b = BANDS[bandFor(aqi)];
     return b.name + " · CPCB " + b.min + "–" + b.max;
   }
 
   function memberSummary(members) {
-    var m = members || {};
-    var chosen = Object.keys(m).filter(function (k) { return m[k] && MEMBER_LABELS[k]; });
+    const m = members || {};
+    const chosen = Object.keys(m).filter(function (k) { return m[k] && MEMBER_LABELS[k]; });
     if (!chosen.length) return "a general household (no sensitive members selected)";
     return chosen.map(function (k) { return MEMBER_LABELS[k]; }).join(", ");
   }
@@ -303,7 +328,7 @@
      PM10 (µg/m³ → AQI):
        0–50 → 0–50; 51–100 → 51–100; 101–250 → 101–200; 251–350 → 201–300; 351–430 → 301–400; 430+ → 401–500. */
 
-  var BP_PM25 = [
+  const BP_PM25 = [
     [0, 30, 0, 50],
     [31, 60, 51, 100],
     [61, 90, 101, 200],
@@ -312,7 +337,7 @@
     [251, 500, 401, 500]
   ];
 
-  var BP_PM10 = [
+  const BP_PM10 = [
     [0, 50, 0, 50],
     [51, 100, 51, 100],
     [101, 250, 101, 200],
@@ -321,15 +346,20 @@
     [431, 1000, 401, 500]
   ];
 
+  /**
+   * Linear interpolation of a pollutant concentration into its CPCB
+   * sub-index, using the breakpoint table for that pollutant. Concentrations
+   * above the last range cap at 500.
+   */
   function subIndex(conc, table) {
-    var c = Math.max(0, Math.round(conc));
-    for (var i = 0; i < table.length; i++) {
-      var row = table[i];
+    const c = Math.max(0, Math.round(conc));
+    for (let i = 0; i < table.length; i++) {
+      const row = table[i];
       if (c <= row[1]) {
         return Math.round(((row[3] - row[2]) / (row[1] - row[0])) * (c - row[0]) + row[2]);
       }
     }
-    return 500; // above last range → cap at 500
+    return AQI_MAX; // above last range → cap at 500
   }
 
   function cpcbSubIndexPM25(conc) {
@@ -340,6 +370,7 @@
     return subIndex(conc, BP_PM10);
   }
 
+  /** CPCB AQI is the max of the PM2.5 and PM10 sub-indices. */
   function concentrationToAQI(pm25, pm10) {
     return Math.max(cpcbSubIndexPM25(pm25), cpcbSubIndexPM10(pm10));
   }
@@ -348,20 +379,20 @@
      V2 — Nearest City by Haversine Distance
      ======================================================================== */
   function haversineKm(lat1, lon1, lat2, lon2) {
-    var R = 6371;
-    var dLat = (lat2 - lat1) * Math.PI / 180;
-    var dLon = (lon2 - lon1) * Math.PI / 180;
-    var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
       Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
       Math.sin(dLon / 2) * Math.sin(dLon / 2);
-    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
+  /** Closest directory city to a lat/lon, with its distance in whole km. */
   function findNearestCity(lat, lon) {
-    var best = null;
-    var bestDist = Infinity;
+    let best = null;
+    let bestDist = Infinity;
     CITY_DB.forEach(function (c) {
-      var d = haversineKm(lat, lon, c.lat, c.lon);
+      const d = haversineKm(lat, lon, c.lat, c.lon);
       if (d < bestDist) {
         bestDist = d;
         best = c;
@@ -373,31 +404,80 @@
   /* ========================================================================
      V2 — Symptoms, Precautions & When to See a Doctor
      ======================================================================== */
-  function buildSymptomsContent(bandIdx, members) {
-    var m = members || {};
-    var idx = Math.max(0, Math.min(5, bandIdx));
-    var symptoms = [];
-    var precautions = [];
-    var doctorTriggers = [];
 
-    /* --- Symptoms per band --- */
-    if (idx === 0) {
-      symptoms.push("None expected — air quality is satisfactory.");
-    } else if (idx === 1) {
-      symptoms.push("Mild throat or eye irritation possible in unusually sensitive people during prolonged outdoor exertion.");
-    } else if (idx === 2) {
-      symptoms.push("Coughing, throat irritation, and shortness of breath on exertion — especially in sensitive groups.");
-      symptoms.push("Eye irritation and runny nose may occur outdoors.");
-    } else if (idx === 3) {
-      symptoms.push("Persistent cough, wheezing, breathlessness, and chest discomfort for most people on prolonged exposure.");
-      symptoms.push("Headaches and fatigue from sustained poor air.");
-    } else if (idx === 4) {
-      symptoms.push("Symptoms of lower bands worsen and last longer — persistent cough, wheezing, breathlessness even at mild exertion.");
-      symptoms.push("Chest tightness, throat burning, and pronounced fatigue.");
-    } else {
-      symptoms.push("Severe breathlessness, tight chest, worsening wheezing and cough even at rest.");
-      symptoms.push("Dizziness, nausea, and extreme fatigue possible in extended exposure.");
-    }
+  /* Symptoms and precautions are data, indexed by band (0 Good … 5 Hazardous),
+     so the band logic stays in one place and the wording is easy to review. */
+  const SYMPTOMS_BY_BAND = [
+    ["None expected — air quality is satisfactory."],
+    ["Mild throat or eye irritation possible in unusually sensitive people during prolonged outdoor exertion."],
+    [
+      "Coughing, throat irritation, and shortness of breath on exertion — especially in sensitive groups.",
+      "Eye irritation and runny nose may occur outdoors."
+    ],
+    [
+      "Persistent cough, wheezing, breathlessness, and chest discomfort for most people on prolonged exposure.",
+      "Headaches and fatigue from sustained poor air."
+    ],
+    [
+      "Symptoms of lower bands worsen and last longer — persistent cough, wheezing, breathlessness even at mild exertion.",
+      "Chest tightness, throat burning, and pronounced fatigue."
+    ],
+    [
+      "Severe breathlessness, tight chest, worsening wheezing and cough even at rest.",
+      "Dizziness, nausea, and extreme fatigue possible in extended exposure."
+    ]
+  ];
+
+  const PRECAUTIONS_BY_BAND = [
+    ["No special precautions needed. Enjoy outdoor activities freely."],
+    [
+      "Sensitive members: keep very long, intense outdoor workouts a little shorter.",
+      "Ventilate the home mid-morning when traffic dips."
+    ],
+    [
+      "Sensitive members: shorten outdoor time and prefer light activity.",
+      "Keep reliever inhalers and prescribed medication handy.",
+      "Close windows during peak traffic hours; ventilate mid-day instead."
+    ],
+    [
+      "Move exercise and children's play indoors.",
+      "Wear a well-fitted N95/KN95 for any outdoor trip over ~15 minutes.",
+      "Run a purifier if you have one; otherwise seal the bedroom and wet-mop."
+    ],
+    [
+      "Avoid outdoor exertion entirely; postpone non-essential trips.",
+      "N95/KN95 for any essential outing, for every family member.",
+      "Keep windows shut all day; cook with lids on and exhaust running."
+    ],
+    [
+      "Stay indoors; cancel outdoor plans, walking school runs, and deferrable errands.",
+      "Seal gaps under doors and run air purification in the room you occupy.",
+      "N95/KN95 mask for any unavoidable step outside — for every family member."
+    ]
+  ];
+
+  const DOCTOR_TRIGGERS = [
+    "Symptoms lasting more than 24–48 hours without improvement.",
+    "Needing the reliever inhaler more often than prescribed.",
+    "Breathlessness at rest.",
+    "Chest pain or tightness.",
+    "Lips or fingernails turning blue.",
+    "Confusion or drowsiness.",
+    "A child or elderly person getting worse despite staying indoors.",
+    "See a doctor promptly; for severe breathlessness, chest pain, or blue lips, seek urgent / emergency care now."
+  ];
+
+  const SYMPTOMS_DISCLAIMER = "General information only — not medical advice. If you are worried about symptoms, consult a healthcare professional.";
+
+  /**
+   * Symptoms, precautions and doctor triggers for a band, with extra
+   * warnings for the household's sensitive members (band 2 and above).
+   */
+  function buildSymptomsContent(bandIdx, members) {
+    const m = members || {};
+    const idx = Math.max(0, Math.min(5, bandIdx));
+    const symptoms = SYMPTOMS_BY_BAND[idx].slice();
+    const precautions = PRECAUTIONS_BY_BAND[idx].slice();
 
     /* Sensitivity-specific symptom warnings */
     if (m.asthma && idx >= 2) {
@@ -413,30 +493,7 @@
       symptoms.push("Children: rapid breathing, persistent cough, irritability, or reluctance to play outdoors — take seriously as developing lungs are more vulnerable.");
     }
 
-    /* --- Precautions per band (re-using rule-engine guidance, not inventing new numbers) --- */
-    if (idx === 0) {
-      precautions.push("No special precautions needed. Enjoy outdoor activities freely.");
-    } else if (idx === 1) {
-      precautions.push("Sensitive members: keep very long, intense outdoor workouts a little shorter.");
-      precautions.push("Ventilate the home mid-morning when traffic dips.");
-    } else if (idx === 2) {
-      precautions.push("Sensitive members: shorten outdoor time and prefer light activity.");
-      precautions.push("Keep reliever inhalers and prescribed medication handy.");
-      precautions.push("Close windows during peak traffic hours; ventilate mid-day instead.");
-    } else if (idx === 3) {
-      precautions.push("Move exercise and children's play indoors.");
-      precautions.push("Wear a well-fitted N95/KN95 for any outdoor trip over ~15 minutes.");
-      precautions.push("Run a purifier if you have one; otherwise seal the bedroom and wet-mop.");
-    } else if (idx === 4) {
-      precautions.push("Avoid outdoor exertion entirely; postpone non-essential trips.");
-      precautions.push("N95/KN95 for any essential outing, for every family member.");
-      precautions.push("Keep windows shut all day; cook with lids on and exhaust running.");
-    } else {
-      precautions.push("Stay indoors; cancel outdoor plans, walking school runs, and deferrable errands.");
-      precautions.push("Seal gaps under doors and run air purification in the room you occupy.");
-      precautions.push("N95/KN95 mask for any unavoidable step outside — for every family member.");
-    }
-
+    /* Sensitivity-specific precautions */
     if (m.asthma && idx >= 2) {
       precautions.push("Asthma: keep reliever inhaler within arm's reach; review your doctor's action plan.");
     }
@@ -444,40 +501,29 @@
       precautions.push("Pregnant member: limit outdoor exposure, wear a snug N95 for necessary trips.");
     }
 
-    /* --- When to see a doctor (clear triggers) --- */
-    doctorTriggers.push("Symptoms lasting more than 24–48 hours without improvement.");
-    doctorTriggers.push("Needing the reliever inhaler more often than prescribed.");
-    doctorTriggers.push("Breathlessness at rest.");
-    doctorTriggers.push("Chest pain or tightness.");
-    doctorTriggers.push("Lips or fingernails turning blue.");
-    doctorTriggers.push("Confusion or drowsiness.");
-    doctorTriggers.push("A child or elderly person getting worse despite staying indoors.");
-    doctorTriggers.push("See a doctor promptly; for severe breathlessness, chest pain, or blue lips, seek urgent / emergency care now.");
-
     return {
       symptoms: symptoms,
       precautions: precautions,
-      doctorTriggers: doctorTriggers,
-      disclaimer: "General information only \u2014 not medical advice. If you are worried about symptoms, consult a healthcare professional."
+      doctorTriggers: DOCTOR_TRIGGERS.slice(),
+      disclaimer: SYMPTOMS_DISCLAIMER
     };
   }
 
-  function buildPlan(state) {
-    var s = bandFor(state.aqi); // severity 0..5
-    var m = state.members || {};
-    var sensitive = hasAnySensitivity(m);
-    var sections = [];
+  /* ========================================================================
+     Day plan — one builder per section, so each part of the day is small
+     enough to read and test on its own. buildPlan assembles them in order.
+     ======================================================================== */
 
-    /* ---- Morning ---- */
-    var morning = [];
-    if (s <= 1) {
+  function buildMorningSection(state, severity, members) {
+    const morning = [];
+    if (severity <= 1) {
       morning.push(item(
         "Start with open windows and a normal morning walk",
         "Cross-ventilate the home for 30–45 minutes before traffic builds, and keep everyone's usual outdoor routine — the air supports it today.",
         "Health benefit",
         "Fresh-air exchange clears overnight indoor CO₂ and moisture build-up."
       ));
-    } else if (s === 2) {
+    } else if (severity === 2) {
       morning.push(item(
         "Shift the morning walk to after 9:30 am",
         "Early-morning air traps winter smog near the ground. By mid-morning, sunlight and breeze usually disperse it, so the same walk costs less exposure.",
@@ -514,15 +560,15 @@
       ));
     }
 
-    if (m.children) {
-      if (s >= 3) {
+    if (members.children) {
+      if (severity >= 3) {
         morning.push(item(
           "Children: indoor start, escorted school run",
           "No outdoor play before school today. Use a vehicle with windows up and AC on recirculation, and request indoor assembly/PT at school.",
           "Protects developing lungs",
           "Children breathe faster per body weight, so polluted air delivers a larger dose."
         ));
-      } else if (s === 2) {
+      } else if (severity === 2) {
         morning.push(item(
           "Children: shorten pre-school outdoor play",
           "Keep outdoor play under ~45 minutes this morning and steer away from the main-road side of parks or playgrounds.",
@@ -540,8 +586,8 @@
       }
     }
 
-    if (m.elderly) {
-      if (s >= 2) {
+    if (members.elderly) {
+      if (severity >= 2) {
         morning.push(item(
           "Elderly: move the morning walk indoors or to mid-morning",
           "Replace the dawn walk with indoor corridor walking, gentle stretching, or a short 10 am stroll on a quiet lane.",
@@ -559,14 +605,14 @@
       }
     }
 
-    if (m.asthma) {
+    if (members.asthma) {
       morning.push(item(
         "Asthma: morning symptom + inhaler check",
         "Check morning breathing or peak-flow, verify the reliever inhaler is packed and in-date, and review your doctor's action plan before anyone leaves home.",
         "Early-warning safety net",
         "Most severe flare-ups follow a morning of creeping symptoms."
       ));
-      if (s >= 3) {
+      if (severity >= 3) {
         morning.push(item(
           "Asthma: hard rule — no outdoor exertion today",
           "At this band, outdoor exercise is a direct trigger. Keep all physical activity indoors and keep any essential trip short, masked and unhurried.",
@@ -576,7 +622,7 @@
       }
     }
 
-    if (m.pregnant && s >= 2) {
+    if (members.pregnant && severity >= 2) {
       morning.push(item(
         "Pregnant member: keep outdoor time short and masked",
         "Limit outdoor exposure this morning, wear a snug N95 for necessary trips, and choose gentle indoor prenatal movement.",
@@ -585,7 +631,7 @@
       ));
     }
 
-    if (m.heart && s >= 2) {
+    if (members.heart && severity >= 2) {
       morning.push(item(
         "Heart sensitivity: avoid cold-smog exertion and traffic corridors",
         "Keep morning chores and exercise indoors; fine particles trigger vascular inflammation and blood-pressure spikes under exertion.",
@@ -594,7 +640,7 @@
       ));
     }
 
-    if (m.other && s >= 2) {
+    if (members.other && severity >= 2) {
       morning.push(item(
         "Other sensitivities: carry saline rinse & N95 mask",
         "Wear wraparound eyewear and an N95 outdoors to curb throat, sinus and eye irritation, and rinse nasal passages with plain saline on return.",
@@ -603,19 +649,20 @@
       ));
     }
 
-    sections.push({
+    return {
       key: "morning",
       title: "Morning routine",
       when: "6:00 – 10:00 am",
       icon: "sun",
       items: morning
-    });
+    };
+  }
 
-    /* ---- Commute ---- */
-    var commute = [];
-    var co2Save = Math.max(0, (CO2[state.commute] - CO2.metro) * TRIP_KM);
+  function buildCommuteSection(state, severity, members, sensitive) {
+    const commute = [];
+    const co2Save = Math.max(0, (CO2[state.commute] - CO2.metro) * TRIP_KM);
     if (state.commute === "car") {
-      if (s >= 2) {
+      if (severity >= 2) {
         commute.push(item(
           "Switch today's drive to metro / bus, or carpool",
           "At this AQI, solo driving adds exhaust to the same winter smog your household breathes. Switching to metro/bus or a 3-person carpool trims both emissions and curbside pollution.",
@@ -640,10 +687,10 @@
       commute.push(item(
         "Two-wheeler riders breathe the highest dose — protect or switch",
         "Riders sit at exhaust height with no cabin filter. Taking metro/bus is the biggest exposure drop; if riding is unavoidable, wear an N95 under your helmet and take parallel side streets.",
-        s >= 2 ? "~50% less commute exposure" : "Lower daily exposure",
+        severity >= 2 ? "~50% less commute exposure" : "Lower daily exposure",
         "Side streets away from arterial buses/trucks cut roadside PM2.5 by ~20–35%."
       ));
-      if (s <= 1) {
+      if (severity <= 1) {
         commute.push(item(
           "Keep riding — low-emission commute today",
           "A two-wheeler emits less than half the CO₂ of a solo car. Keep your visor down in traffic queues.",
@@ -667,7 +714,7 @@
         "Metro ≈0.02 kg CO₂ per passenger-km vs ≈0.19 kg for a solo car.",
         true
       ));
-      if (s >= 3) {
+      if (severity >= 3) {
         commute.push(item(
           "Shift the station walk 30–45 minutes past peak rush",
           "Travelling on shoulder hours avoids the thickest curbside tailpipe plumes on your walking leg.",
@@ -676,7 +723,7 @@
         ));
       }
     } else if (state.commute === "walk") {
-      if (s >= 3 || (s >= 2 && sensitive)) {
+      if (severity >= 3 || (severity >= 2 && sensitive)) {
         commute.push(item(
           "Pause the long walk/cycle commute today — take metro/bus",
           "Active travel multiplies breathing rate, turning high winter AQI into a high lung dose. Take transit today and return to walking when AQI drops.",
@@ -702,7 +749,7 @@
       ));
     }
 
-    if (m.children && s >= 2 && state.commute !== "wfh") {
+    if (members.children && severity >= 2 && state.commute !== "wfh") {
       commute.push(item(
         "School run: avoid walking or open-air drop-offs",
         "If children usually walk or ride open scooters, switch to a bus/shared car with windows up today.",
@@ -711,16 +758,17 @@
       ));
     }
 
-    sections.push({
+    return {
       key: "commute",
       title: "Commute — the low-emission switch",
       when: "Your travel window",
       icon: "route",
       items: commute
-    });
+    };
+  }
 
-    /* ---- Indoor ---- */
-    var indoor = [];
+  function buildIndoorSection(state, severity) {
+    const indoor = [];
     if (state.purifier === "yes") {
       indoor.push(item(
         "Run the purifier in one occupied room with doors shut",
@@ -798,7 +846,7 @@
       ));
     }
 
-    if (s >= 2) {
+    if (severity >= 2) {
       indoor.push(item(
         "Pause incense, mosquito coils and candles today",
         "Skip agarbatti, dhoop, coils and scented candles while outdoor AQI is elevated — use electric liquid vaporisers or nets instead so your home stays a clean shelter.",
@@ -821,17 +869,18 @@
       ));
     }
 
-    sections.push({
+    return {
       key: "indoor",
       title: "Indoor air hacks",
       when: "All day, at home",
       icon: "home",
       items: indoor
-    });
+    };
+  }
 
-    /* ---- Evening ---- */
-    var evening = [];
-    if (s >= 3 || (s >= 2 && (m.asthma || m.heart || m.elderly))) {
+  function buildEveningSection(state, severity, members) {
+    const evening = [];
+    if (severity >= 3 || (severity >= 2 && (members.asthma || members.heart || members.elderly))) {
       evening.push(item(
         "Move evening plans strictly indoors",
         "Swap terrace walks or park visits for indoor games, reading or stretching. Winter temperature inversion traps evening traffic exhaust after sunset, pushing AQI higher after 7 pm.",
@@ -844,7 +893,7 @@
         "Calmer, safer morning start",
         "Evening prep prevents unmasked rushing during the school and work exit."
       ));
-    } else if (s === 2) {
+    } else if (severity === 2) {
       evening.push(item(
         "Finish outdoor errands before 6:30 pm",
         "If stepping out in the evening, go early before cooling air and rush-hour traffic lock smog at street level. Sensitive members should wear an N95.",
@@ -861,7 +910,7 @@
       ));
     }
 
-    if (m.children && s >= 2) {
+    if (members.children && severity >= 2) {
       evening.push(item(
         "Children: shift evening play break indoors",
         "Keep the energy burn — swap outdoor tag or cycling for indoor skipping, dance or active games.",
@@ -870,7 +919,7 @@
       ));
     }
 
-    if (m.asthma) {
+    if (members.asthma) {
       evening.push(item(
         "Asthma: evening breathing check before bed",
         "Log any cough, tightness or extra inhaler puffs tonight. Two worsening evenings in a row means calling your doctor tomorrow morning — don't wait for a night attack.",
@@ -884,25 +933,26 @@
       "Jackets and school uniforms carry settled traffic particles indoors. Swap into clean home clothes at the door to keep sleep air clean.",
       "Cleaner 8-hour sleep zone",
       "Prevents outdoor soot from transferring onto pillows and sheets.",
-      s < 2
+      severity < 2
     ));
 
-    sections.push({
+    return {
       key: "evening",
       title: "Evening routine",
       when: "5:00 – 10:00 pm",
       icon: "moon",
       items: evening
-    });
+    };
+  }
 
-    /* ---- Sustainable ---- */
-    var sust = [];
-    var topSwitchText = (state.fuel === "biomass" || state.fuel === "kerosene")
+  function buildSustainableSection(state) {
+    const sust = [];
+    const topSwitchText = (state.fuel === "biomass" || state.fuel === "kerosene")
       ? "For your household, the #1 permanent switch is clean cooking: moving to LPG or induction removes your single largest daily indoor PM source."
       : state.commute === "car"
         ? "For your household, the #1 permanent switch is commute mode: a standing carpool or metro pass removes ~40+ kg CO₂ per month and cuts roadside smog."
         : "Your core fuel and commute choices are already low-emission. Keep them locked in as defaults and share what works with neighbours.";
-    var topSwitchImpact = (state.fuel === "biomass" || state.fuel === "kerosene")
+    const topSwitchImpact = (state.fuel === "biomass" || state.fuel === "kerosene")
       ? "Largest permanent exposure cut"
       : state.commute === "car"
         ? "~40+ kg CO₂ / month saved"
@@ -933,29 +983,54 @@
       "Community coordination turns individual habits into cleaner neighbourhood air."
     ));
 
-    sections.push({
+    return {
       key: "sustainable",
       title: "Sustainable alternatives — beyond today",
       when: "This week & beyond",
       icon: "leaf",
       items: sust
-    });
-
-    return sections;
+    };
   }
 
+  /**
+   * The full personalised day plan: morning, commute, indoor, evening and
+   * sustainable sections, in that order.
+   */
+  function buildPlan(state) {
+    const severity = bandFor(state.aqi); // severity 0..5
+    const members = state.members || {};
+    const sensitive = hasAnySensitivity(members);
+    return [
+      buildMorningSection(state, severity, members),
+      buildCommuteSection(state, severity, members, sensitive),
+      buildIndoorSection(state, severity),
+      buildEveningSection(state, severity, members),
+      buildSustainableSection(state)
+    ];
+  }
+
+  /* Planning-estimate baselines per band (0 Good … 5 Hazardous). These are
+     estimates for the impact display, not sensor measurements. */
+  const EXPOSURE_BASE_BY_BAND = [8, 14, 26, 38, 46, 52];
+  const OUTDOOR_AVOIDED_BASE_BY_BAND = [0, 20, 55, 95, 130, 160];
+  const EXPOSURE_CAP = 65;
+
+  /**
+   * Estimated impact of following the plan: % lower PM2.5 exposure, kg CO₂
+   * saved on the commute, and minutes of high-exposure outdoor time avoided.
+   */
   function computeStats(state) {
-    var s = bandFor(state.aqi);
-    var m = state.members || {};
-    var exposure = [8, 14, 26, 38, 46, 52][s];
+    const severity = bandFor(state.aqi);
+    const m = state.members || {};
+    let exposure = EXPOSURE_BASE_BY_BAND[severity];
     if (m.asthma) exposure += 4;
     if (m.children || m.elderly || m.heart) exposure += 2;
     if (state.purifier === "yes") exposure += 6;
     if (state.fuel === "biomass" || state.fuel === "kerosene") exposure += 4;
-    exposure = Math.min(exposure, 65);
-    var co2Save = Math.max(0, (CO2[state.commute] - CO2.metro) * TRIP_KM);
-    var outdoor = [0, 20, 55, 95, 130, 160][s];
-    if (hasAnySensitivity(m) && s >= 2) outdoor += 15;
+    exposure = Math.min(exposure, EXPOSURE_CAP);
+    const co2Save = Math.max(0, (CO2[state.commute] - CO2.metro) * TRIP_KM);
+    let outdoor = OUTDOOR_AVOIDED_BASE_BY_BAND[severity];
+    if (hasAnySensitivity(m) && severity >= 2) outdoor += 15;
     return {
       exposure: exposure,
       co2: Number(co2Save.toFixed(1)),
@@ -964,7 +1039,7 @@
   }
 
   function planAsText(state, aiSummary) {
-    var lines = [];
+    const lines = [];
     lines.push("VAYU — YOUR PERSONALISED DAY PLAN");
     lines.push(
       state.city +
@@ -984,7 +1059,7 @@
       " · Home: " + HOME_LABELS[state.home] +
       " · Purifier: " + (state.purifier === "yes" ? "Yes" : "No")
     );
-    var stats = computeStats(state);
+    const stats = computeStats(state);
     lines.push(
       "Estimated impact: ~" + stats.exposure + "% lower PM2.5 exposure · " +
       (stats.co2 > 0 ? "~" + stats.co2.toFixed(1) + " kg CO2 saved" : "0 kg extra commute CO2") +

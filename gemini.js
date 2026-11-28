@@ -1,30 +1,37 @@
 (function (global) {
   "use strict";
 
-  var MODEL_ID = "gemini-3.5-flash-lite";
-  var ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL_ID + ":generateContent";
+  const MODEL_ID = "gemini-3.5-flash-lite";
+  const ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL_ID + ":generateContent";
 
+  /**
+   * Build the exact prompt sent to Gemini 3.5 Flash-Lite: a system
+   * instruction with the strict grounding rule (Gemini may only cite
+   * rule-engine numbers, never compute or invent any) plus the household
+   * context, rule-engine stats and rule-engine actions. Also returns the
+   * requestBody that generateSummary posts.
+   */
   function buildGeminiPrompt(state, planSections, stats) {
-    var E = global.UAQEngine;
-    var bandIdx = E.bandFor(state.aqi);
-    var band = E.BANDS[bandIdx];
-    var beyond = E.isBeyond(state.aqi);
+    const E = global.UAQEngine;
+    const bandIdx = E.bandFor(state.aqi);
+    const band = E.BANDS[bandIdx];
+    const beyond = E.isBeyond(state.aqi);
 
-    var systemInstruction = [
+    const systemInstruction = [
       "You are a family air-quality coach helping households navigate winter smog using the Indian CPCB AQI scale.",
       "Write a concise, plain-language personalised plan summary (around 130–170 words) covering: (1) today's risk level for this household, (2) the single biggest exposure cut and morning-to-night priority, and (3) the commute or cooking switch that matters most.",
       "STRICT GROUNDING RULE: The rule engine computes every number. Do NOT compute, modify, or invent any AQI numbers, percentages, CO2 amounts, or durations — cite ONLY the exact numbers provided in RULE_ENGINE_STATS and RULE_ENGINE_ACTIONS below.",
       "SAFETY & HONESTY RULES: Never diagnose medical conditions. If asthma or heart sensitivity is present, include a calm reminder to keep medication ready and consult a doctor if symptoms worsen. Always state whether the AQI is user-entered, an indicative preset, or a live Open-Meteo CAMS model estimate, and describe all impact figures as planning estimates."
     ].join("\n");
 
-    var actionLines = planSections.map(function (sec) {
-      var items = sec.items.map(function (it) {
+    const actionLines = planSections.map(function (sec) {
+      const items = sec.items.map(function (it) {
         return "    - " + it.title + " [" + it.impact + "]";
       }).join("\n");
       return "  " + sec.title + " (" + sec.when + "):\n" + items;
     }).join("\n");
 
-    var aqiSourceLabel;
+    let aqiSourceLabel;
     if (state.aqiSource === "live") {
       aqiSourceLabel = "Live — Open-Meteo CAMS model estimate (not a ground-station sensor reading)";
     } else if (state.aqiSource === "preset") {
@@ -33,7 +40,7 @@
       aqiSourceLabel = "entered by the user";
     }
 
-    var slots = {
+    const slots = {
       city: state.city,
       aqi: E.displayAqi(state.aqi) + (beyond ? " (raw input " + state.aqi + ", clamped to Hazardous 401-500)" : ""),
       band: band.name + " (" + band.cpcbName + ", " + band.min + "–" + band.max + ")",
@@ -48,13 +55,13 @@
         "; " + (stats.outdoor > 0 ? "~" + stats.outdoor + " min high-exposure outdoor time avoided" : "0 min outdoor restriction needed")
     };
 
-    var liveConcentrations = "";
+    let liveConcentrations = "";
     if (state.aqiSource === "live" && state.livePm25 != null && state.livePm10 != null) {
       liveConcentrations = "\n  live_pm25       = " + state.livePm25.toFixed(1) + " µg/m³" +
         "\n  live_pm10       = " + state.livePm10.toFixed(1) + " µg/m³";
     }
 
-    var userPrompt = [
+    const userPrompt = [
       "HOUSEHOLD_CONTEXT (Indian CPCB scale):",
       "  city            = " + slots.city,
       "  aqi_today       = " + slots.aqi,
@@ -76,7 +83,7 @@
       "TASK: Write the plain-language personalised day plan summary for this family now."
     ].filter(function (l) { return l !== null; }).join("\n");
 
-    var requestBody = {
+    const requestBody = {
       system_instruction: {
         parts: [{ text: systemInstruction }]
       },
@@ -102,12 +109,16 @@
     };
   }
 
+  /**
+   * Local fallback summary, written from the rule-engine numbers only.
+   * Shown when no API key is entered, or when the live Gemini call fails.
+   */
   function buildFallbackSummary(state, _planSections, stats) {
-    var E = global.UAQEngine;
-    var bandIdx = E.bandFor(state.aqi);
-    var band = E.BANDS[bandIdx];
-    var beyond = E.isBeyond(state.aqi);
-    var sourcePhrase;
+    const E = global.UAQEngine;
+    const bandIdx = E.bandFor(state.aqi);
+    const band = E.BANDS[bandIdx];
+    const beyond = E.isBeyond(state.aqi);
+    let sourcePhrase;
     if (state.aqiSource === "live") {
       sourcePhrase = "a live Open-Meteo CAMS model estimate (not a ground-station sensor reading)";
     } else if (state.aqiSource === "preset") {
@@ -116,10 +127,10 @@
       sourcePhrase = "a user-entered AQI reading";
     }
 
-    var lead = "In " + state.city + ", today's AQI of " + E.displayAqi(state.aqi) + " (" + sourcePhrase + ") falls in the " +
+    const lead = "In " + state.city + ", today's AQI of " + E.displayAqi(state.aqi) + " (" + sourcePhrase + ") falls in the " +
       (beyond ? "500+ — Beyond Index range, clamped to " : "") + band.name + " (" + band.cpcbName + ") band on the Indian CPCB scale. ";
 
-    var priority;
+    let priority;
     if (bandIdx <= 1) {
       priority = "Air quality supports normal outdoor routines for " + E.memberSummary(state.members) + ", while keeping ventilation steady and avoiding indoor smoke.";
     } else if (bandIdx === 2) {
@@ -129,7 +140,7 @@
         (state.purifier === "yes" ? " with your air purifier running." : " using a rolled towel at the door gap and daily wet-mopping.");
     }
 
-    var switchLine = "";
+    let switchLine = "";
     if (state.fuel === "biomass" || state.fuel === "kerosene") {
       switchLine = " Your highest-impact indoor step is venting cooking smoke aggressively today and planning a permanent switch from " + E.FUEL_LABELS[state.fuel] + " to LPG or induction.";
     } else if (state.commute === "car") {
@@ -140,41 +151,47 @@
       switchLine = " Your low-emission " + E.COMMUTE_LABELS[state.commute] + " and " + E.FUEL_LABELS[state.fuel] + " setup already avoids extra combustion smoke.";
     }
 
-    var estimateLine = " Overall planning estimate from the rule engine: ~" + stats.exposure + "% lower PM2.5 exposure and " +
+    const estimateLine = " Overall planning estimate from the rule engine: ~" + stats.exposure + "% lower PM2.5 exposure and " +
       (stats.outdoor > 0 ? "~" + stats.outdoor + " high-exposure outdoor minutes avoided" : "no outdoor time cut required") + ".";
 
     return lead + priority + switchLine + estimateLine;
   }
 
-  function generateSummary(apiKey, promptObj, signal) {
-    var key = (apiKey || "").trim();
+  /** Pull the plain-text answer out of a generateContent response. */
+  function extractResponseText(data) {
+    const parts = data && data.candidates && data.candidates[0] &&
+      data.candidates[0].content && data.candidates[0].content.parts;
+    if (!parts) return "";
+    return parts.map(function (p) { return p.text || ""; }).join("").trim();
+  }
+
+  /**
+   * Call Gemini 3.5 Flash-Lite with the rule-engine-grounded prompt.
+   * Rejects with the API error message (or HTTP status) on failure, and
+   * with an empty-response error when Gemini returns no text.
+   */
+  async function generateSummary(apiKey, promptObj, signal) {
+    const key = (apiKey || "").trim();
     if (!key) {
-      return Promise.reject(new Error("No Gemini API key provided."));
+      throw new Error("No Gemini API key provided.");
     }
-    var url = ENDPOINT_BASE + "?key=" + encodeURIComponent(key);
-    return fetch(url, {
+    const url = ENDPOINT_BASE + "?key=" + encodeURIComponent(key);
+    const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(promptObj.requestBody),
       signal: signal
-    }).then(function (res) {
-      return res.json().then(function (data) {
-        if (!res.ok) {
-          var errMsg = (data && data.error && data.error.message) ? data.error.message : ("HTTP " + res.status);
-          throw new Error(errMsg);
-        }
-        var text = data &&
-          data.candidates &&
-          data.candidates[0] &&
-          data.candidates[0].content &&
-          data.candidates[0].content.parts &&
-          data.candidates[0].content.parts.map(function (p) { return p.text || ""; }).join("").trim();
-        if (!text) {
-          throw new Error("Gemini 3.5 Flash-Lite returned an empty response.");
-        }
-        return text;
-      });
     });
+    const data = await res.json();
+    if (!res.ok) {
+      const errMsg = (data && data.error && data.error.message) ? data.error.message : ("HTTP " + res.status);
+      throw new Error(errMsg);
+    }
+    const text = extractResponseText(data);
+    if (!text) {
+      throw new Error("Gemini 3.5 Flash-Lite returned an empty response.");
+    }
+    return text;
   }
 
   global.UAQGemini = {
