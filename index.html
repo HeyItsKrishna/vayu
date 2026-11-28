@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='3' y='3' width='58' height='58' rx='14' fill='%234285F4' stroke='%23202124' stroke-width='3'/%3E%3Cpath d='M17 19 L32 45 L47 19' fill='none' stroke='%23FFFFFF' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M15 51 H23' stroke='%2334A853' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M28 51 H36' stroke='%23FBBC05' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M41 51 H49' stroke='%23EA4335' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E" />
+    <title>Vayu — Family Air Quality Assistant · PromptWars Challenge 06</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;800;900&family=Roboto:wght@400;500;700;900&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="hero">
+        <div class="hero-meta">
+          <span class="tag solid"><span class="dot"></span>PromptWars · Challenge 06</span>
+          <span class="tag">Vayu · Family Air Quality Assistant</span>
+          <span class="tag">Rule Engine + Gemini 3.5 Flash-Lite</span>
+        </div>
+        <h1>Today's air, planned around <em>your family.</em></h1>
+        <p class="lede">Enter your city and today's AQI, add your family profile and home setup, and get a personalised, low-emission day plan — morning to night — where the rule engine computes every number and Gemini 3.5 Flash-Lite explains it in plain language.</p>
+        <div class="ticker" aria-hidden="true"><div class="ticker-track" id="tickerTrack"></div></div>
+        <div class="honesty" role="note">
+          <span aria-hidden="true">◎</span>
+          <p style="margin:0"><strong>Honest data note:</strong> AQI values here are <strong>entered by you</strong>, chosen from <strong>indicative presets</strong>, or <strong>fetched live from Open-Meteo</strong> (a CAMS model estimate, not a ground-station sensor reading). The authoritative reading is your city's official CPCB / state board bulletin.</p>
+        </div>
+      </header>
+
+      <div class="layout">
+        <!-- ============ FORM ============ -->
+        <form class="card form-card" id="profileForm" novalidate>
+          <h2>Your household today</h2>
+          <p class="sub">Takes about 20 seconds. Everything updates the plan, prompt and theme instantly.</p>
+
+          <fieldset>
+            <legend>City — search across 42 cities</legend>
+            <div class="search-wrap">
+              <label class="sr-only" for="citySearch">Search for a city</label>
+              <input type="text" id="citySearch" value="Hyderabad" placeholder="Search any city — Pune, London, New York…" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="citySuggest" aria-autocomplete="list" />
+              <span class="search-icon" aria-hidden="true">⌕</span>
+              <div class="suggest" id="citySuggest" role="listbox" hidden></div>
+              <button type="button" class="detect-btn" id="detectBtn" aria-label="Detect my location">📍 Detect my location</button>
+            </div>
+            <p class="geo-note" id="geoNote">Location is used only in your browser to pick the nearest city and fetch its AQI. It is never stored or sent anywhere else.</p>
+            <p class="geo-result" id="geoResult" hidden></p>
+            <p class="not-found" id="cityNotFound" hidden>City not found — try another spelling</p>
+            <p class="current-city">Showing: <strong id="currentCityName">Hyderabad</strong> · bands use the Indian CPCB scale for every city</p>
+            <p class="quick-label" id="quickLabel">Quick picks</p>
+            <div class="pill-row" id="cityRow" role="group" aria-label="Quick-pick cities"></div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Today's AQI (Indian CPCB scale, 0–500 · 500+ if beyond index)</legend>
+            <div class="live-aqi-bar" id="liveAqiBar" hidden>
+              <div class="live-aqi-values">
+                <span class="live-badge">● Live</span>
+                <span id="liveAqiVal"></span>
+                <span class="live-detail" id="livePmDetail"></span>
+                <span class="live-time" id="liveTime"></span>
+              </div>
+              <div class="live-aqi-actions">
+                <button type="button" class="btn-secondary btn-sm" id="refreshLiveBtn">Refresh live AQI</button>
+                <button type="button" class="btn-secondary btn-sm" id="useLiveBtn" hidden>Use live AQI</button>
+              </div>
+              <p class="live-aqi-note">Open-Meteo CAMS model estimate — not a ground-station sensor reading. The authoritative reading is the official CPCB / state board bulletin.</p>
+            </div>
+            <div class="aqi-control">
+              <input type="range" id="aqiRange" min="0" max="500" step="1" value="118" aria-label="AQI slider (capped at 500, the top of the Indian CPCB scale)" />
+              <input type="number" id="aqiNumber" min="0" max="999" step="1" value="118" aria-label="AQI value (accepts up to 999; values over 500 display as 500+ Beyond Index)" />
+            </div>
+            <div class="aqi-scale" aria-hidden="true">
+              <span style="background:#34A853"></span>
+              <span style="background:#FBBC05"></span>
+              <span style="background:#FBBC05"></span>
+              <span style="background:#EA4335"></span>
+              <span style="background:#EA4335"></span>
+              <span style="background:#EA4335"></span>
+            </div>
+            <div class="aqi-legend" id="aqiLegend" aria-label="Indian CPCB scale AQI legend"></div>
+            <p class="aqi-hint">The slider caps at 500 (top of the Indian CPCB scale). Type up to 999 in the number box — anything over 500 shows as <strong>500+ — Beyond Index</strong> and clamps to Hazardous (401–500). <button type="button" id="presetBtn">Use the indicative preset for <span id="presetCityName">Hyderabad</span></button>.</p>
+          </fieldset>
+
+          <fieldset>
+            <legend>Who is at home? (tap all that apply)</legend>
+            <div class="toggle-grid" id="memberRow">
+              <button type="button" class="pill" data-member="children" aria-pressed="false"><span class="tick"></span>Children under 12</button>
+              <button type="button" class="pill" data-member="elderly" aria-pressed="false"><span class="tick"></span>Elderly (60+)</button>
+              <button type="button" class="pill" data-member="asthma" aria-pressed="false"><span class="tick"></span>Asthma / respiratory</button>
+              <button type="button" class="pill" data-member="pregnant" aria-pressed="false"><span class="tick"></span>Pregnant member</button>
+              <button type="button" class="pill" data-member="heart" aria-pressed="false"><span class="tick"></span>Heart sensitivity</button>
+              <button type="button" class="pill" data-member="other" aria-pressed="false"><span class="tick"></span>Other sensitivities</button>
+            </div>
+          </fieldset>
+
+          <div class="two-col">
+            <fieldset>
+              <label class="field-label" for="commuteSel">Main commute</label>
+              <select id="commuteSel">
+                <option value="car">Car (petrol/diesel)</option>
+                <option value="bike">Bike / scooter</option>
+                <option value="auto">Auto-rickshaw / cab</option>
+                <option value="metro" selected>Metro / bus</option>
+                <option value="walk">Walk / cycle</option>
+                <option value="wfh">Work from home</option>
+              </select>
+            </fieldset>
+            <fieldset>
+              <label class="field-label" for="fuelSel">Cooking fuel</label>
+              <select id="fuelSel">
+                <option value="lpg" selected>LPG cylinder</option>
+                <option value="induction">Induction / electric</option>
+                <option value="biomass">Wood / biomass chulha</option>
+                <option value="kerosene">Kerosene stove</option>
+              </select>
+            </fieldset>
+          </div>
+
+          <div class="two-col">
+            <fieldset>
+              <label class="field-label" for="homeSel">Home type</label>
+              <select id="homeSel">
+                <option value="apartment" selected>Apartment / flat</option>
+                <option value="independent">Independent house</option>
+                <option value="studio">Studio / 1 RK</option>
+                <option value="pg">Hostel / PG room</option>
+              </select>
+            </fieldset>
+            <fieldset>
+              <label class="field-label" for="purifierSel">Air purifier at home?</label>
+              <select id="purifierSel">
+                <option value="yes">Yes, we have one</option>
+                <option value="no" selected>No purifier</option>
+              </select>
+            </fieldset>
+          </div>
+
+          <button type="submit" class="generate-btn">Generate my day plan →</button>
+          <p class="form-note">Rule engine computes all numbers locally; optional Gemini 3.5 Flash-Lite writes the summary.</p>
+        </form>
+
+        <!-- ============ RESULTS ============ -->
+        <div class="results">
+          <section class="card band-card" aria-live="polite">
+            <div class="band-top" id="bandTop">
+              <div class="band-num"><span id="bandNum">118</span><small>AQI · INDIAN CPCB SCALE</small></div>
+              <div>
+                <p class="band-name" id="bandName">Unhealthy for Sensitive Groups</p>
+                <p class="band-city" id="bandCity">Hyderabad · indicative preset</p>
+                <p class="band-desc" id="bandDesc"></p>
+                <div class="beyond-note" id="beyondNote" hidden>
+                  <strong>500+ — Beyond Index.</strong> The Indian CPCB AQI scale caps at 500, so there is no band above Hazardous (401–500). Your reading is off the scale and clamped to the strongest Hazardous guidance: stay indoors, run a purifier in the occupied room, wear a fitted N95 for any unavoidable step outside, skip all outdoor exercise, and seek prompt medical care if sensitive members show symptoms.
+                </div>
+              </div>
+            </div>
+            <div class="band-body">
+              <div>
+                <h3>What this means for your household</h3>
+                <ul id="bandGuidance"></ul>
+              </div>
+              <div>
+                <h3>Indian CPCB scale bands</h3>
+                <table class="band-table" id="bandTable" aria-label="Indian CPCB scale AQI bands table"></table>
+              </div>
+            </div>
+          </section>
+
+          <div class="stats" id="statsRow" hidden>
+            <div class="stat"><div class="stat-num" id="statExposure">–</div><div class="stat-label">Lower PM2.5 exposure today</div><div class="stat-sub">Planning estimate if you follow the full day plan</div></div>
+            <div class="stat"><div class="stat-num" id="statCo2">–</div><div class="stat-label">CO₂ saved by the commute switch</div><div class="stat-sub">Per day, for a typical 12 km round trip</div></div>
+            <div class="stat"><div class="stat-num" id="statOutdoor">–</div><div class="stat-label">High-exposure outdoor minutes avoided</div><div class="stat-sub">Time moved indoors or to cleaner hours</div></div>
+          </div>
+
+          <section class="card plan-card" id="planCard">
+            <div class="section-head">
+              <h2>Your personalised day plan</h2>
+              <p class="sub" id="planMeta">Built from your Indian CPCB AQI band, family profile and home setup.</p>
+            </div>
+
+            <div class="gemini-box" id="geminiBox" hidden>
+              <div class="gemini-head">
+                <span class="gemini-badge">✦ Gemini 3.5 Flash-Lite · Plain-Language Summary</span>
+                <span class="gemini-status" id="geminiStatus">Rule-engine fallback active</span>
+              </div>
+              <div class="gemini-summary" id="geminiSummary"></div>
+              <div class="gemini-controls">
+                <label class="sr-only" for="geminiKeyInput">Gemini API key (optional, stored for this session only)</label>
+                <input type="password" id="geminiKeyInput" placeholder="Optional Gemini API key (AIza…) for live Gemini 3.5 Flash-Lite summary" autocomplete="off" />
+                <button type="button" class="btn-secondary" id="geminiRunBtn">Write with Gemini 3.5 Flash-Lite</button>
+                <button type="button" class="btn-secondary" id="geminiClearBtn" hidden>Clear key</button>
+              </div>
+              <p class="gemini-note">The rule engine computes every number; Gemini 3.5 Flash-Lite only explains and personalises the summary using the exact prompt shown below. Your key stays in browser session memory only.</p>
+            </div>
+
+            <div id="planBody">
+              <div class="empty-plan"><strong>Your plan will appear here</strong>Pick your city and AQI on the left, then tap "Generate my day plan". Try AQI 118 vs. 320 or 550 to see how sharply the advice adapts.</div>
+            </div>
+            <div class="plan-actions" id="planActions" hidden>
+              <button type="button" class="btn-secondary" id="downloadBtn">↓ Download plan (.txt)</button>
+              <button type="button" class="btn-secondary" id="copyBtn">Copy plan text</button>
+              <span id="copyMsg" class="sr-only" role="status"></span>
+            </div>
+          </section>
+
+          <!-- ============ V2: SYMPTOMS / PRECAUTIONS / DOCTOR ============ -->
+          <section class="card symptoms-card" id="symptomsCard" hidden>
+            <div class="section-head">
+              <h2>Symptoms to watch, precautions &amp; when to see a doctor</h2>
+              <p class="sub" id="symptomsMeta">Adapts to your CPCB band and family sensitivities.</p>
+            </div>
+            <div class="symptoms-grid">
+              <div class="symptoms-section">
+                <h3>Symptoms to watch</h3>
+                <ul id="symptomsList"></ul>
+              </div>
+              <div class="symptoms-section">
+                <h3>Precautions</h3>
+                <ul id="precautionsList"></ul>
+              </div>
+              <div class="symptoms-section">
+                <h3>When to see a doctor</h3>
+                <ul id="doctorList"></ul>
+              </div>
+            </div>
+            <div class="symptoms-disclaimer" id="symptomsDisclaimer">
+              General information only — not medical advice. If you are worried about symptoms, consult a healthcare professional.
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- ============ HOW IT WORKS / EXACT GEMINI PROMPT PREVIEW ============ -->
+      <div class="info-grid">
+        <section class="card info-card">
+          <h2>How it works — rule engine + Gemini 3.5 Flash-Lite</h2>
+          <p class="sub">Every number is computed deterministically by the rule engine before Gemini 3.5 Flash-Lite writes the plain-language family summary.</p>
+          <ol class="flow">
+            <li><strong>1 · Ground the inputs</strong><span>City (from 42 built-in cities), AQI value (preset, live from Open-Meteo, or manually entered), family sensitivities, commute, cooking fuel, home type and purifier access are captured as structured slots.</span></li>
+            <li><strong>2 · Classify on the Indian CPCB scale</strong><span>AQI 0–500 maps to six CPCB bands; readings above 500 display as "500+ — Beyond Index" and clamp to Hazardous (401–500).</span></li>
+            <li><strong>3 · Compute actions &amp; stats deterministically</strong><span>Vulnerability rules layer morning, commute, indoor, evening and sustainable actions — each with a rule-computed PM2.5 %, kg CO₂, or health impact.</span></li>
+            <li><strong>4 · Send exact grounded prompt to Gemini 3.5 Flash-Lite</strong><span><code>gemini-3.5-flash-lite</code> receives the exact rule-engine stats and action list shown on the right, instructed to explain in plain language without inventing numbers.</span></li>
+            <li><strong>5 · Stay honest about data &amp; estimates</strong><span>Presets are labelled indicative, live AQI is labelled as a CAMS model estimate (not a ground-station reading), user-entered values are marked as such, and all impacts are labelled planning estimates.</span></li>
+          </ol>
+        </section>
+
+        <section class="card info-card">
+          <div class="section-head">
+            <h2>Exact prompt sent to Gemini 3.5 Flash-Lite</h2>
+            <button type="button" class="btn-secondary" id="copyPromptBtn" style="min-height:34px;padding:4px 12px;font-size:12px;">Copy prompt</button>
+          </div>
+          <p class="sub">Inspect the exact <code>system_instruction</code> and <code>user</code> prompt sent to <code>gemini-3.5-flash-lite</code> — updates live with every change on the left.</p>
+          <pre class="prompt" id="promptPreview" aria-label="Exact prompt sent to Gemini 3.5 Flash-Lite"></pre>
+        </section>
+      </div>
+
+      <!-- ============ README ============ -->
+      <section class="card readme-card">
+        <div class="section-head">
+          <h2>README — architecture, prompt design &amp; setup</h2>
+          <p class="sub">Vayu · PromptWars Virtual Challenge 06 · Hack2Skill × Google for Developers</p>
+        </div>
+        <div class="readme-grid">
+          <div>
+            <h3>Architecture</h3>
+            <ul>
+              <li><strong>Standalone web app</strong> — <code>index.html</code>, <code>styles.css</code>, <code>rule-engine.js</code>, <code>gemini.js</code>, and <code>app.js</code>; works directly from disk (<code>file://</code>) or any static host.</li>
+              <li><strong>Indian CPCB rule engine</strong> — classifies 0–500 into six bands (<code>0–50</code>, <code>51–100</code>, <code>101–200</code>, <code>201–300</code>, <code>301–400</code>, <code>401–500</code>) and clamps readings over 500 to Hazardous (<code>401–500</code>) as "500+ — Beyond Index".</li>
+              <li><strong>Live AQI via Open-Meteo</strong> — fetches current PM2.5 &amp; PM10, converts to Indian CPCB AQI using standard sub-index interpolation. Labelled as a CAMS model estimate, not a ground-station reading.</li>
+              <li><strong>Bold solid Google theming</strong> — solid surfaces, thick ink borders, hard shadows (no glass/blur), using only <code>#34A853</code>, <code>#FBBC05</code>, <code>#EA4335</code> and <code>#4285F4</code>, with <code>prefers-reduced-motion</code> support and click-ripple ring only.</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Gemini 3.5 Flash-Lite &amp; Prompt Design</h3>
+            <ul>
+              <li><strong>Rule engine computes numbers</strong> — exposure %, kg CO₂ saved, and outdoor minutes avoided are computed in <code>rule-engine.js</code>, never by the LLM.</li>
+              <li><strong>Gemini 3.5 Flash-Lite explains &amp; personalises</strong> — <code>gemini.js</code> sends the exact grounded prompt to <code>gemini-3.5-flash-lite</code> to produce a warm, plain-language summary.</li>
+              <li><strong>Graceful fallback</strong> — works immediately with no API key using a deterministic local summary, or live with any user-provided Gemini API key stored only in browser session memory.</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Live Data &amp; Privacy</h3>
+            <ul>
+              <li><strong>Live AQI (Open-Meteo)</strong> — current PM2.5 &amp; PM10 auto-fetched on city select and converted to Indian CPCB AQI; labelled as a CAMS model estimate, never a ground-station reading. Refresh button, manual override with "Use live AQI" restore.</li>
+              <li><strong>Location detector</strong> — "Detect my location" finds the nearest city in the directory; location is used only in your browser and never stored or sent anywhere else.</li>
+              <li><strong>Your key stays yours</strong> — the optional Gemini API key lives in browser session memory only and is never hardcoded, logged, or sent anywhere except the Gemini API.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <footer>
+        <span>Vayu · Family Air Quality Assistant · PromptWars Challenge 06 (Hack2Skill × Google for Developers)</span>
+        <span>Impact figures are planning estimates — not medical advice or live sensor measurements.</span>
+      </footer>
+    </div>
+
+    <script src="rule-engine.js"></script>
+    <script src="gemini.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
