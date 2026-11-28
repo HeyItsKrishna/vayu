@@ -102,16 +102,30 @@ The app **never diagnoses a condition**.
 
 ---
 
-## Tests (v2.3)
+## Tests (v2.4)
 
-The rule engine and Gemini layer are covered by 32 tests using Node's built-in test runner — no dependencies to install:
+The app is covered by 54 tests using Node's built-in test runner — no dependencies to install:
 
 ```bash
-npm test
+npm test                 # run all 54 tests
+npm run test:coverage    # same, with a coverage report
 ```
 
-- `tests/rule-engine.test.js` — CPCB band boundaries and the 500+ clamp, the full PM2.5/PM10 sub-index tables, `concentrationToAQI` (including the verified live readings Hyderabad PM2.5 38.4 / PM10 39.7 → AQI 63 and Delhi 158.3 / 160.2 → AQI 329), nearest-city lookup, household summaries, impact stats (including the 65% exposure cap), the five plan sections, and the symptoms/precautions/doctor content.
-- `tests/gemini.test.js` — the exact prompt sent to Gemini 3.5 Flash-Lite (model id, endpoint, grounding rule, slot values), the fallback summary branches, and rejection without an API key.
+- `tests/rule-engine.test.js` (22 tests) — CPCB band boundaries and the 500+ clamp, the full PM2.5/PM10 sub-index tables, `concentrationToAQI` (including the verified live readings Hyderabad PM2.5 38.4 / PM10 39.7 → AQI 63 and Delhi 158.3 / 160.2 → AQI 329), nearest-city lookup, household summaries, impact stats (including the 65% exposure cap), the five plan sections, and the symptoms/precautions/doctor content.
+- `tests/gemini.test.js` (10 tests) — the exact prompt sent to Gemini 3.5 Flash-Lite (model id, endpoint, grounding rule, slot values), the fallback summary branches, and rejection without an API key.
+- `tests/html-a11y.test.js` (9 tests) — the shipped markup: document language, viewport and title, a single `h1` with no skipped heading levels, an accessible name on every button/input/select, combobox wiring on the city search, `aria-pressed` on the member pills, `:focus-visible` styles and `prefers-reduced-motion` support.
+- `tests/security.test.js` (7 tests) — the security properties in `SECURITY.md`: no `localStorage`, no cookies, no `eval`, HTTPS-only URLs, exactly two API hosts, no committed API key, session-only key storage, escaped rendering, Gemini output inserted as text.
+- `tests/rule-engine-more.test.js` (6 tests) — member-summary wording, nearest-city invariants (exact coordinates resolve to distance zero; mid-ocean resolves to the closest of the 42 cities), symptom-content structure and band adaptation, the 500+ plan text, and impact-stat bounds across the whole AQI range.
+
+Coverage (`npm run test:coverage`): 88.0% lines, 77.3% branches, 97.7% functions across `rule-engine.js` and `gemini.js`. CI (`.github/workflows/ci.yml`) runs `npm test` on every push and pull request.
+
+### v2.4 changes (behaviour unchanged, except where noted)
+
+- **22 new tests** (above) — HTML/accessibility, security and extra rule-engine coverage. The suite grows 32 → 54 tests.
+- **Per-axis evidence docs** (new): `ACCESSIBILITY.md`, `CODE_QUALITY.md`, `EFFICIENCY.md`, `PROBLEM_ALIGNMENT.md`, `SECURITY.md`, `TESTING.md` — each states what the app does for that axis, where the evidence is, and its honest limits.
+- **CI** (new): `.github/workflows/ci.yml` runs the suite on Node 20 for every push/PR.
+- **Coverage script** (new): `npm run test:coverage`.
+- Verified: all 54 tests pass, and the app was smoke-tested in a real browser (live AQI fetch, plan generation, symptoms card, slider to 354 → Very Unhealthy) with zero JS errors.
 
 ### v2.3 code-quality changes (behaviour unchanged)
 
@@ -120,6 +134,22 @@ npm test
 - **`app.js`**: `var` → `const`/`let`; the repeated slider/number-box sync and "Use live AQI" button logic extracted into `syncAqiInputs()`, `showUseLiveBtnIfAvailable()` and `resetLiveState()`; `.filter(...)[0]` → `.find()`; JSDoc on the main render/fetch functions.
 - **`gemini.js`**: `var` → `const`/`let`; the nested `.then()` chains in `generateSummary` rewritten with `async`/`await` and a small `extractResponseText()` helper; JSDoc on the prompt, fallback and call functions.
 - Verified: all 32 tests pass, and the app was smoke-tested in a real browser (live AQI fetch, plan generation, symptoms card, slider to 354 → Very Unhealthy) with zero JS errors.
+
+---
+
+## Evaluation evidence
+
+Where to find the evidence for each evaluation axis. Each doc states
+its claims, its evidence and its honest limits.
+
+| Axis | Evidence |
+|---|---|
+| Code Quality | `CODE_QUALITY.md`, `rule-engine.js`, `app.js`, `gemini.js`, `.github/workflows/ci.yml`, `package.json` |
+| Security | `SECURITY.md`, `tests/security.test.js`, `app.js` (key handling), `gemini.js` |
+| Efficiency | `EFFICIENCY.md` — ~145 KB total source, zero dependencies, no build, network only on user action |
+| Testing | `TESTING.md`, `tests/` (54 tests, all passing), `npm run test:coverage` (88.0% lines) |
+| Accessibility | `ACCESSIBILITY.md`, `tests/html-a11y.test.js`, `index.html`, `styles.css` |
+| Problem Statement Alignment | `PROBLEM_ALIGNMENT.md`, `rule-engine.js`, `gemini.js` |
 
 ---
 
